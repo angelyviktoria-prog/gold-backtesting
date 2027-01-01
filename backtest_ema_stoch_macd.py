@@ -169,7 +169,7 @@ def main():
       "base_result":summarize(base,0.30),"spread_sensitivity":sensitivity}
     (OUT/"summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     (OUT/"report.md").write_text("# XAUUSD 2025 EMA/Stochastic/MACD backtest\n\n"
-      "H4/H1 Stochastic and MACD bullish/rising; M15 EMA9 cross above EMA21 with rising momentum; M5 EMA9 cross below EMA21 exits; after exit, a fresh M5 bullish cross re-enters while H4/H1 remain bullish. Long only.\n\n"
+      "H4/H1: Stochastic %K and MACD main line must each be higher than on the previous completed candle; no comparison against Stochastic %D or MACD signal line is required. M15: Stochastic %K and MACD main line both rise and EMA9 crosses above EMA21. M5: EMA9 crossing below EMA21 exits; a fresh M5 EMA9 cross above EMA21 permits re-entry while H4/H1 values keep rising. Long only.\n\n"
       "Stop is interpreted as 2% of gold entry price, not 2% of account balance. At 0.30 lot and assumed 100 oz/lot, one stop around gold 2650 is about USD 1590 before costs. Contract size must be verified with the broker.\n\n"
       "Base result:\n\n"+json.dumps(report["base_result"],indent=2)+"\n\nSpread sensitivity:\n\n"+json.dumps(sensitivity,indent=2)+"\n",
       encoding="utf-8")
