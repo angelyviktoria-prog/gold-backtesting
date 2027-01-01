@@ -10,7 +10,7 @@ TZ="Europe/Budapest"
 LOT=0.30
 OZ_PER_LOT=100.0
 STARTING_CAPITAL=5000.0
-RISK_FRACTION=0.01
+RISK_FRACTION=0.01  # dynamic one-percent equity-risk backtest
 SPREADS=[0.20,0.30,0.50,0.75]
 
 def load_data():
