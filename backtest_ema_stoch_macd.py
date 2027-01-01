@@ -41,8 +41,8 @@ def calc(b):
     x["ema21"]=ema(x.close,21)
     x["up"]=((x.ema9>x.ema21)&(x.ema9.shift(1)<=x.ema21.shift(1)))
     x["down"]=((x.ema9<x.ema21)&(x.ema9.shift(1)>=x.ema21.shift(1)))
-    x["stoch_up"]=(x.k>x.d)&(x.k>x.k.shift(1))
-    x["macd_up"]=(x.macd>x.macd_signal)&(x.macd>x.macd.shift(1))&(x["hist"]>0)
+    x["stoch_up"]=x.k>x.k.shift(1)
+    x["macd_up"]=x.macd>x.macd.shift(1)
     return x
 
 def merge_tf(a,b):
@@ -60,7 +60,7 @@ def signals(m1):
     h1f=h1[["stoch_up","macd_up"]].rename(columns={"stoch_up":"h1s","macd_up":"h1m"})
     h4f=h4[["stoch_up","macd_up"]].rename(columns={"stoch_up":"h4s","macd_up":"h4m"})
     p=m15[["up","stoch_up","macd","hist"]].copy()
-    p["m15_macd_rising"]=(p.macd>p.macd.shift(1))&(p["hist"]>p["hist"].shift(1))
+    p["m15_macd_rising"]=p.macd>p.macd.shift(1)
     p=merge_tf(p,h1f)
     p=merge_tf(p.set_index("ts"),h4f).set_index("ts")
     p["htf"]=p[["h1s","h1m","h4s","h4m"]].fillna(False).all(axis=1)
@@ -157,8 +157,8 @@ def main():
         t=backtest(m1,a,r,e,htf,s); sensitivity.append(summarize(t,s))
     pd.DataFrame(sensitivity).to_csv(OUT/"spread_sensitivity.csv",index=False)
     report={"period_utc":[m1.index[0].isoformat(),m1.index[-1].isoformat()],"data":info,
-      "rules":{"direction":"LONG only","h4_h1":"Stochastic 14,3,3: %K>%D and %K rising; MACD 12,26,9: MACD>signal, MACD rising, histogram positive",
-      "m15_entry":"EMA9 crosses above EMA21; Stochastic %K>%D and rising; MACD line and histogram rising",
+      "rules":{"direction":"LONG only","h4_h1":"Stochastic %K itself rises versus prior completed candle; MACD main line itself rises versus prior completed candle; no %K/%D or MACD/signal-line relationship required",
+      "m15_entry":"EMA9 crosses above EMA21 while Stochastic %K and MACD main line both rise versus their prior completed M15 candle",
       "m5_exit":"EMA9 crosses below EMA21; filled at next M1 open",
       "m5_reentry":"after exit, fresh M5 EMA9 cross above EMA21 while H4/H1 filters remain bullish",
       "stop":"fixed 2% below entry execution price; no take profit requested","size":"0.30 lot"},
