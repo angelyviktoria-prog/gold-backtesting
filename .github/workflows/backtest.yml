@@ -1,0 +1,29 @@
+name: XAUUSD 2025 backtest
+on:
+  push:
+    branches: [backtest-run-2025]
+    paths:
+      - 'backtest.py'
+      - '.github/workflows/backtest.yml'
+      - 'xauusd-m1-bid-2025-01-01-2026-01-01.csv'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip pandas numpy
+      - name: Run backtest
+        run: python backtest.py
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: xauusd-backtest-results
+          path: results/
+          if-no-files-found: error
