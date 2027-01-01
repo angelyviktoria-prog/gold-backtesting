@@ -76,24 +76,33 @@ def signals(m1):
             j=ix.searchsorted(t,side="left")
             if j<len(ix): target[j]=True
     mapit(p,"initial",a); mapit(q,"reentry",r); mapit(q,"down",e)
+    minute_times=pd.DataFrame({"ts":m1.index})
+    htf_frame=q[["htf"]].reset_index().sort_values("ts")
+    htf_values=pd.merge_asof(minute_times.sort_values("ts"),htf_frame,on="ts",direction="backward")["htf"].fillna(False).to_numpy(dtype=bool)
     info={"m1_rows":len(m1),"m5_bars":len(m5),"m15_bars":len(m15),"h1_bars":len(h1),"h4_bars":len(h4),
           "m15_initial_signals":int(a.sum()),"m5_reentry_signals":int(r.sum()),"m5_exit_signals":int(e.sum())}
-    return a,r,e,info
+    return a,r,e,htf_values,info
 
-def backtest(m1,a,r,e,spread):
+def backtest(m1,a,r,e,htf,spread):
     ix=m1.index; local=ix.tz_convert(TZ)
     op=m1.open.to_numpy(); hi=m1.high.to_numpy(); lo=m1.low.to_numpy(); cl=m1.close.to_numpy()
-    pos=None; out=[]
+    pos=None; out=[]; campaign=False
     for i in range(len(m1)):
+        if not htf[i]:
+            campaign=False
+        if a[i] and htf[i]:
+            campaign=True
         if pos is not None and e[i]:
             bid=float(op[i]); pnl=bid-pos["ask"]
             out.append(close_trade(pos,i,bid,pnl,"M5_EMA9_DOWN",ix))
             pos=None
-        if pos is None and (a[i] or r[i]) and local[i].weekday()<5:
+        can_start = bool(a[i] and htf[i])
+        can_reenter = bool(campaign and r[i] and htf[i])
+        if pos is None and (can_start or can_reenter) and local[i].weekday()<5:
             bid=float(op[i]); ask=bid+spread
             pos={"entry_i":i,"entry_utc":ix[i].isoformat(),"entry_local":local[i].isoformat(),
                  "bid":bid,"ask":ask,"stop":ask*(1-STOP_PCT),"spread":spread,
-                 "entry_type":"M15_INITIAL" if a[i] else "M5_REENTRY"}
+                 "entry_type":"M15_INITIAL" if can_start else "M5_REENTRY"}
         if pos is not None and lo[i]<=pos["stop"]:
             bid=min(float(op[i]),pos["stop"]) if op[i]<pos["stop"] else pos["stop"]
             pnl=bid-pos["ask"]
@@ -131,8 +140,8 @@ def summarize(t,spread):
             "best_trade_USD":round(v.max(),2),"worst_trade_USD":round(v.min(),2)}
 
 def main():
-    m1=load_data(); a,r,e,info=signals(m1)
-    base=backtest(m1,a,r,e,0.30)
+    m1=load_data(); a,r,e,htf,info=signals(m1)
+    base=backtest(m1,a,r,e,htf,0.30)
     base.to_csv(OUT/"trades.csv",index=False)
     if not base.empty:
         eq=base[["entry_time_budapest","exit_time_utc","result_USD_0.30lot_assuming_100oz","exit_reason"]].copy()
@@ -145,7 +154,7 @@ def main():
           win_rate_pct=("result_USD_0.30lot_assuming_100oz",lambda s:(s>0).mean()*100)).reset_index().to_csv(OUT/"monthly.csv",index=False)
     sensitivity=[]
     for s in SPREADS:
-        t=backtest(m1,a,r,e,s); sensitivity.append(summarize(t,s))
+        t=backtest(m1,a,r,e,htf,s); sensitivity.append(summarize(t,s))
     pd.DataFrame(sensitivity).to_csv(OUT/"spread_sensitivity.csv",index=False)
     report={"period_utc":[m1.index[0].isoformat(),m1.index[-1].isoformat()],"data":info,
       "rules":{"direction":"LONG only","h4_h1":"Stochastic 14,3,3: %K>%D and %K rising; MACD 12,26,9: MACD>signal, MACD rising, histogram positive",
