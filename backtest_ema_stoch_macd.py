@@ -10,7 +10,7 @@ TZ="Europe/Budapest"
 LOT=0.30
 OZ_PER_LOT=100.0
 STARTING_CAPITAL=5000.0
-RISK_FRACTION=0.02
+RISK_FRACTION=0.01
 SPREADS=[0.20,0.30,0.50,0.75]
 
 def load_data():
@@ -101,7 +101,7 @@ def backtest(m1,a,r,e,htf,spread):
         if pos is not None and lo[i]<=pos["stop"]:
             bid=pos["stop"]
             pnl_usd=-pos["risk_usd"]
-            trade=close_trade(pos,i,bid,pnl_usd,"DYNAMIC_2PCT_EQUITY_STOP",ix,balance)
+            trade=close_trade(pos,i,bid,pnl_usd,"DYNAMIC_1PCT_EQUITY_STOP",ix,balance)
             out.append(trade)
             balance+=pnl_usd
             pos=None
@@ -140,7 +140,7 @@ def close_trade(p,i,bid,pnl_usd,reason,ix,balance_before):
             "entry_bid":round(p["bid"],3),"entry_ask":round(p["ask"],3),
             "stop_bid":round(p["stop"],3),"exit_bid":round(bid,3),
             "balance_before_trade":round(p["balance_at_entry"],2),
-            "risk_budget_2pct_USD":round(risk,2),
+            "risk_budget_1pct_USD":round(risk,2),
             "stop_distance_price":round(p["ask"]-p["stop"],3),
             "result_USD":round(pnl_usd,2),
             "result_R":round(pnl_usd/risk,4) if risk else 0,
@@ -166,7 +166,7 @@ def summarize(t,spread):
             "win_rate_pct":round(float((v>0).mean()*100),2),
             "profit_factor":round(pf,3) if pf is not None else None,
             "max_drawdown_USD":round(float((eq-eq.cummax().clip(lower=STARTING_CAPITAL)).min()),2),
-            "stop_count":int((t.exit_reason=="DYNAMIC_2PCT_EQUITY_STOP").sum()),
+            "stop_count":int((t.exit_reason=="DYNAMIC_1PCT_EQUITY_STOP").sum()),
             "m5_exit_count":int((t.exit_reason=="M5_EMA9_DOWN").sum()),
             "year_end_count":int((t.exit_reason=="YEAR_END_MARK").sum())}
 
@@ -192,18 +192,18 @@ def main():
       "m15_entry":"EMA9 crosses above EMA21 while Stochastic %K and MACD main line both rise versus their prior completed M15 candle",
       "m5_exit":"EMA9 crosses below EMA21; filled at next M1 open",
       "m5_reentry":"after exit, fresh M5 EMA9 cross above EMA21 while H4/H1 filters remain bullish",
-      "stop":"maximum 2% of current account balance at each entry; stop distance is recalculated from current balance and fixed 0.30 lot; no take profit requested","size":"0.30 lot fixed"},
+      "stop":"maximum 1% of current account balance at each entry; stop distance is recalculated from current balance and fixed 0.30 lot; no take profit requested","size":"0.30 lot fixed"},
       "assumptions":{"data":"BID-only M1 OHLC","spread_base":0.30,"spread_sensitivity":SPREADS,
       "slippage":"not modeled","commission":"not modeled","contract":"assumed 100 oz/lot; broker-specific; 0.30 lot = 30 oz",
       "starting_capital_USD":STARTING_CAPITAL,
-      "risk_rule":"At each new entry, risk budget = 2% of current realized account balance; fixed 0.30 lot is retained, so the stop price distance changes with account balance.",
-      "important":"2% is account-balance risk, not 2% of gold price. Stop fills at its calculated level with no slippage/gap overrun; commission is excluded. Contract assumed 100 oz/lot.",
+      "risk_rule":"At each new entry, risk budget = 1% of current realized account balance; fixed 0.30 lot is retained, so the stop price distance changes with account balance.",
+      "important":"1% is account-balance risk, not 1% of gold price. Stop fills at its calculated level with no slippage/gap overrun; commission is excluded. Contract assumed 100 oz/lot.",
       "signals":"completed timeframe bars only; fill at next available M1 open","session":"all available weekday market hours"},
       "base_result":summarize(base,0.30),"spread_sensitivity":sensitivity}
     (OUT/"summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     (OUT/"report.md").write_text("# XAUUSD 2025 EMA/Stochastic/MACD backtest\n\n"
       "H4/H1: Stochastic %K and MACD main line must each be higher than on the previous completed candle; no comparison against Stochastic %D or MACD signal line is required. M15: Stochastic %K and MACD main line both rise and EMA9 crosses above EMA21. M5: EMA9 crossing below EMA21 exits; a fresh M5 EMA9 cross above EMA21 permits re-entry while H4/H1 values keep rising. Long only.\n\n"
-      "Stop is interpreted as 2% of gold entry price, not 2% of account balance. At 0.30 lot and assumed 100 oz/lot, one stop around gold 2650 is about USD 1590 before costs. Contract size must be verified with the broker.\n\n"
+      "Stop risk is 1% of the current account balance at each entry. With fixed 0.30 lot and an assumed 100 oz/lot contract, the stop price distance is recalculated from the current balance. Stops are filled at their level; slippage, gaps and commission are not modeled.\n\n"
       "Base result:\n\n"+json.dumps(report["base_result"],indent=2)+"\n\nSpread sensitivity:\n\n"+json.dumps(sensitivity,indent=2)+"\n",
       encoding="utf-8")
     print(json.dumps(report,indent=2))
