@@ -9,7 +9,8 @@ OUT.mkdir(exist_ok=True)
 TZ="Europe/Budapest"
 LOT=0.30
 OZ_PER_LOT=100.0
-STOP_PCT=0.02
+STARTING_CAPITAL=5000.0
+RISK_FRACTION=0.02
 SPREADS=[0.20,0.30,0.50,0.75]
 
 def load_data():
@@ -85,73 +86,103 @@ def signals(m1):
 
 def backtest(m1,a,r,e,htf,spread):
     ix=m1.index; local=ix.tz_convert(TZ)
-    op=m1.open.to_numpy(); hi=m1.high.to_numpy(); lo=m1.low.to_numpy(); cl=m1.close.to_numpy()
+    op=m1.open.to_numpy(); lo=m1.low.to_numpy(); cl=m1.close.to_numpy()
+    units=LOT*OZ_PER_LOT
+    balance=STARTING_CAPITAL
     pos=None; out=[]; campaign=False
     for i in range(len(m1)):
         if not htf[i]:
             campaign=False
         if a[i] and htf[i]:
             campaign=True
-        if pos is not None and e[i]:
-            bid=float(op[i]); pnl=bid-pos["ask"]
-            out.append(close_trade(pos,i,bid,pnl,"M5_EMA9_DOWN",ix))
-            pos=None
-        can_start = bool(a[i] and htf[i])
-        can_reenter = bool(campaign and r[i] and htf[i])
-        if pos is None and (can_start or can_reenter) and local[i].weekday()<5:
-            bid=float(op[i]); ask=bid+spread
-            pos={"entry_i":i,"entry_utc":ix[i].isoformat(),"entry_local":local[i].isoformat(),
-                 "bid":bid,"ask":ask,"stop":ask*(1-STOP_PCT),"spread":spread,
-                 "entry_type":"M15_INITIAL" if can_start else "M5_REENTRY"}
+
+        # Stop is checked before the M5 exit. It is filled at its level:
+        # this models a guaranteed maximum-risk stop without gaps/slippage.
         if pos is not None and lo[i]<=pos["stop"]:
-            bid=min(float(op[i]),pos["stop"]) if op[i]<pos["stop"] else pos["stop"]
-            pnl=bid-pos["ask"]
-            out.append(close_trade(pos,i,bid,pnl,"FIXED_2_PERCENT_STOP",ix))
+            bid=pos["stop"]
+            pnl_usd=-pos["risk_usd"]
+            trade=close_trade(pos,i,bid,pnl_usd,"DYNAMIC_2PCT_EQUITY_STOP",ix,balance)
+            out.append(trade)
+            balance+=pnl_usd
             pos=None
+
+        # If the stop was not reached, the completed M5 EMA9/21 bearish cross exits.
+        elif pos is not None and e[i]:
+            bid=float(op[i])
+            pnl_usd=(bid-pos["ask"])*units
+            trade=close_trade(pos,i,bid,pnl_usd,"M5_EMA9_DOWN",ix,balance)
+            out.append(trade)
+            balance+=pnl_usd
+            pos=None
+
+        can_start=bool(a[i] and htf[i])
+        can_reenter=bool(campaign and r[i] and htf[i])
+        if pos is None and (can_start or can_reenter) and local[i].weekday()<5 and balance>0:
+            bid=float(op[i]); ask=bid+spread
+            risk_usd=balance*RISK_FRACTION
+            stop_distance=risk_usd/units
+            pos={"entry_i":i,"entry_utc":ix[i].isoformat(),"entry_local":local[i].isoformat(),
+                 "bid":bid,"ask":ask,"stop":ask-stop_distance,"spread":spread,
+                 "balance_at_entry":balance,"risk_usd":risk_usd,"units":units,
+                 "entry_type":"M15_INITIAL" if can_start else "M5_REENTRY"}
+
     if pos is not None:
-        i=len(m1)-1; bid=float(cl[i]); pnl=bid-pos["ask"]
-        out.append(close_trade(pos,i,bid,pnl,"YEAR_END_MARK",ix))
+        i=len(m1)-1; bid=float(cl[i])
+        pnl_usd=(bid-pos["ask"])*units
+        out.append(close_trade(pos,i,bid,pnl_usd,"YEAR_END_MARK",ix,balance))
+        balance+=pnl_usd
     return pd.DataFrame(out)
 
-def close_trade(p,i,bid,pnl,reason,ix):
-    risk=p["ask"]-p["stop"]
+def close_trade(p,i,bid,pnl_usd,reason,ix,balance_before):
+    risk=p["risk_usd"]
     return {"entry_time_utc":p["entry_utc"],"entry_time_budapest":p["entry_local"],
             "exit_time_utc":ix[i].isoformat(),"entry_type":p["entry_type"],
             "entry_bid":round(p["bid"],3),"entry_ask":round(p["ask"],3),
             "stop_bid":round(p["stop"],3),"exit_bid":round(bid,3),
-            "stop_distance_price":round(risk,3),"result_price":round(pnl,3),
-            "result_R":round(pnl/risk,4),"result_USD_0.30lot_assuming_100oz":round(pnl*LOT*OZ_PER_LOT,2),
-            "exit_reason":reason,"holding_minutes":int((ix[i]-pd.Timestamp(p["entry_utc"])).total_seconds()/60),
+            "balance_before_trade":round(p["balance_at_entry"],2),
+            "risk_budget_2pct_USD":round(risk,2),
+            "stop_distance_price":round(p["ask"]-p["stop"],3),
+            "result_USD":round(pnl_usd,2),
+            "result_R":round(pnl_usd/risk,4) if risk else 0,
+            "balance_after_trade":round(balance_before+pnl_usd,2),
+            "exit_reason":reason,
+            "holding_minutes":int((ix[i]-pd.Timestamp(p["entry_utc"])).total_seconds()/60),
             "spread":p["spread"]}
 
 def summarize(t,spread):
-    if t.empty: return {"spread":spread,"trades":0,"net_USD":0,"win_rate_pct":0,"profit_factor":None}
-    v=t["result_USD_0.30lot_assuming_100oz"]; w=v[v>0]; l=v[v<0]
-    eq=v.cumsum(); pf=float(w.sum()/abs(l.sum())) if l.sum()<0 else None
-    return {"spread":spread,"trades":len(t),"initial_entries":int((t.entry_type=="M15_INITIAL").sum()),
-            "re_entries":int((t.entry_type=="M5_REENTRY").sum()),"win_rate_pct":round((v>0).mean()*100,2),
-            "gross_profit_USD":round(w.sum(),2),"gross_loss_USD":round(l.sum(),2),
-            "net_USD":round(v.sum(),2),"profit_factor":round(pf,3) if pf is not None else None,
-            "average_trade_USD":round(v.mean(),2),"max_drawdown_USD":round((eq-eq.cummax().clip(lower=0)).min(),2),
-            "average_holding_minutes":round(t.holding_minutes.mean(),1),
-            "stop_count":int((t.exit_reason=="FIXED_2_PERCENT_STOP").sum()),
+    if t.empty:
+        return {"spread":spread,"starting_capital_USD":STARTING_CAPITAL,
+                "ending_capital_USD":STARTING_CAPITAL,"net_profit_USD":0.0,"trades":0}
+    v=t["result_USD"].astype(float)
+    wins=v[v>0]; losses=v[v<0]
+    eq=STARTING_CAPITAL+v.cumsum()
+    pf=float(wins.sum()/abs(losses.sum())) if losses.sum()<0 else None
+    return {"spread":spread,"starting_capital_USD":STARTING_CAPITAL,
+            "ending_capital_USD":round(float(eq.iloc[-1]),2),
+            "net_profit_USD":round(float(v.sum()),2),
+            "trades":int(len(t)),
+            "initial_entries":int((t.entry_type=="M15_INITIAL").sum()),
+            "re_entries":int((t.entry_type=="M5_REENTRY").sum()),
+            "win_rate_pct":round(float((v>0).mean()*100),2),
+            "profit_factor":round(pf,3) if pf is not None else None,
+            "max_drawdown_USD":round(float((eq-eq.cummax().clip(lower=STARTING_CAPITAL)).min()),2),
+            "stop_count":int((t.exit_reason=="DYNAMIC_2PCT_EQUITY_STOP").sum()),
             "m5_exit_count":int((t.exit_reason=="M5_EMA9_DOWN").sum()),
-            "year_end_count":int((t.exit_reason=="YEAR_END_MARK").sum()),
-            "best_trade_USD":round(v.max(),2),"worst_trade_USD":round(v.min(),2)}
+            "year_end_count":int((t.exit_reason=="YEAR_END_MARK").sum())}
 
 def main():
     m1=load_data(); a,r,e,htf,info=signals(m1)
     base=backtest(m1,a,r,e,htf,0.30)
     base.to_csv(OUT/"trades.csv",index=False)
     if not base.empty:
-        eq=base[["entry_time_budapest","exit_time_utc","result_USD_0.30lot_assuming_100oz","exit_reason"]].copy()
-        eq["equity_USD"]=eq["result_USD_0.30lot_assuming_100oz"].cumsum()
+        eq=base[["entry_time_budapest","exit_time_utc","result_USD","exit_reason","balance_after_trade"]].copy()
+        eq["equity_USD"]=eq["balance_after_trade"]
         eq.to_csv(OUT/"equity_curve.csv",index=False)
         z=base.copy()
         z["month"]=pd.to_datetime(z.entry_time_utc,utc=True).dt.tz_convert(TZ).dt.strftime("%Y-%m")
-        z.groupby("month").agg(trades=("result_USD_0.30lot_assuming_100oz","size"),
-          net_USD=("result_USD_0.30lot_assuming_100oz","sum"),
-          win_rate_pct=("result_USD_0.30lot_assuming_100oz",lambda s:(s>0).mean()*100)).reset_index().to_csv(OUT/"monthly.csv",index=False)
+        z.groupby("month").agg(trades=("result_USD","size"),
+          net_USD=("result_USD","sum"),
+          win_rate_pct=("result_USD",lambda s:(s>0).mean()*100)).reset_index().to_csv(OUT/"monthly.csv",index=False)
     sensitivity=[]
     for s in SPREADS:
         t=backtest(m1,a,r,e,htf,s); sensitivity.append(summarize(t,s))
@@ -161,10 +192,12 @@ def main():
       "m15_entry":"EMA9 crosses above EMA21 while Stochastic %K and MACD main line both rise versus their prior completed M15 candle",
       "m5_exit":"EMA9 crosses below EMA21; filled at next M1 open",
       "m5_reentry":"after exit, fresh M5 EMA9 cross above EMA21 while H4/H1 filters remain bullish",
-      "stop":"fixed 2% below entry execution price; no take profit requested","size":"0.30 lot"},
+      "stop":"maximum 2% of current account balance at each entry; stop distance is recalculated from current balance and fixed 0.30 lot; no take profit requested","size":"0.30 lot fixed"},
       "assumptions":{"data":"BID-only M1 OHLC","spread_base":0.30,"spread_sensitivity":SPREADS,
       "slippage":"not modeled","commission":"not modeled","contract":"assumed 100 oz/lot; broker-specific; 0.30 lot = 30 oz",
-      "important":"2% is interpreted as percentage of gold entry price, NOT account balance. Each stop at gold 2650 approx costs USD 1590 before spread/fees at assumed contract size.",
+      "starting_capital_USD":STARTING_CAPITAL,
+      "risk_rule":"At each new entry, risk budget = 2% of current realized account balance; fixed 0.30 lot is retained, so the stop price distance changes with account balance.",
+      "important":"2% is account-balance risk, not 2% of gold price. Stop fills at its calculated level with no slippage/gap overrun; commission is excluded. Contract assumed 100 oz/lot.",
       "signals":"completed timeframe bars only; fill at next available M1 open","session":"all available weekday market hours"},
       "base_result":summarize(base,0.30),"spread_sensitivity":sensitivity}
     (OUT/"summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
