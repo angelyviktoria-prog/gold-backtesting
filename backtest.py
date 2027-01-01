@@ -84,7 +84,7 @@ def make_signals(m1):
     t = merge_tf(t,h1f)
     t = merge_tf(t.set_index("ts"),h4f).set_index("ts")
     t = pd.merge_asof(t.reset_index().sort_values("ts"),events,left_on="ts",right_on="event_time",direction="backward").set_index("ts")
-    t["pb_age_min"] = (t.index - pd.to_datetime(t.event_time,utc=True)).total_seconds()/60.0
+    t["pb_age_min"] = (t.index - pd.to_datetime(t.event_time,utc=True)).dt.total_seconds()/60.0
     fresh = t.pb_age_min.between(0,15,inclusive="both")
     t["long_signal"] = fresh & (t.pb_dir==1) & t.h1_long & t.h4_long & (t.close>t.prior_high3) & (t.ema6>t.ema10) & (t.rsi6>50)
     t["short_signal"] = fresh & (t.pb_dir==-1) & t.h1_short & t.h4_short & (t.close<t.prior_low3) & (t.ema6<t.ema10) & (t.rsi6<50)
