@@ -42,7 +42,7 @@ def calc(b):
     x["up"]=((x.ema9>x.ema21)&(x.ema9.shift(1)<=x.ema21.shift(1)))
     x["down"]=((x.ema9<x.ema21)&(x.ema9.shift(1)>=x.ema21.shift(1)))
     x["stoch_up"]=(x.k>x.d)&(x.k>x.k.shift(1))
-    x["macd_up"]=(x.macd>x.macd_signal)&(x.macd>x.macd.shift(1))&(x.hist>0)
+    x["macd_up"]=(x.macd>x.macd_signal)&(x.macd>x.macd.shift(1))&(x["hist"]>0)
     return x
 
 def merge_tf(a,b):
