@@ -60,7 +60,7 @@ def signals(m1):
     h1f=h1[["stoch_up","macd_up"]].rename(columns={"stoch_up":"h1s","macd_up":"h1m"})
     h4f=h4[["stoch_up","macd_up"]].rename(columns={"stoch_up":"h4s","macd_up":"h4m"})
     p=m15[["up","stoch_up","macd","hist"]].copy()
-    p["m15_macd_rising"]=(p.macd>p.macd.shift(1))&(p.hist>p.hist.shift(1))
+    p["m15_macd_rising"]=(p.macd>p.macd.shift(1))&(p["hist"]>p["hist"].shift(1))
     p=merge_tf(p,h1f)
     p=merge_tf(p.set_index("ts"),h4f).set_index("ts")
     p["htf"]=p[["h1s","h1m","h4s","h4m"]].fillna(False).all(axis=1)
